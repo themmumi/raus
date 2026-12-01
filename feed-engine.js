@@ -1,0 +1,36 @@
+export const towns={Rankweil:[47.271,9.644],Dornbirn:[47.4125,9.7417],Bregenz:[47.5031,9.7471],Feldkirch:[47.237,9.598],Hohenems:[47.361,9.687],Hard:[47.49,9.69],Wolfurt:[47.467,9.754]};
+export function distance(a,b){const rad=Math.PI/180,p=(b[0]-a[0])*rad,q=(b[1]-a[1])*rad;const h=Math.sin(p/2)**2+Math.cos(a[0]*rad)*Math.cos(b[0]*rad)*Math.sin(q/2)**2;return 12742*Math.asin(Math.sqrt(Math.min(1,h)))}
+export function clock(date=new Date()){let parts=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Vienna',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);let m=Object.fromEntries(parts.map(p=>[p.type,p.value]));return m.year+'-'+m.month+'-'+m.day+'T'+m.hour+':'+m.minute}
+export function group(a,when,now=clock()){const [day,time]=when.split('T');const dt=new Date(day+'T12:00Z'),dow=dt.getUTCDay(),min=Number(time.slice(0,2))*60+Number(time.slice(3));dt.setUTCDate(dt.getUTCDate()-1);const prev=dt.toISOString().slice(0,10);
+if(a.end&&(day>a.end||now.slice(0,10)>a.end)||a.start&&day<a.start)return -1;
+if(a.closed?.includes(day)||a.pauses?.some(([from,to])=>day>=from&&day<=to))return 2;
+if(a.restDays?.includes(dow))return 2;
+if(a.checked&&Date.parse(now.slice(0,10))-Date.parse(a.checked)>90*86400000)return 1;
+if(a.category==='Draußen'&&(min<480||min>=1020))return 2;
+if(a.id==='vorarlberg-museum'&&dow===4&&Number(day.slice(-2))<=7&&min>=1080&&min<1200)return 0;
+if(!a.slots.length&&!a.partial?.length)return 1;
+const hit=list=>(list||[]).some(([d,start,end])=>d===dow&&min>=start&&min<end||d===(dow+6)%7&&!a.closed?.includes(prev)&&min+1440>=start&&min+1440<end);
+return hit(a.slots)?0:hit(a.partial)?1:2}
+export function ordered(data,center,radius,when,filter=()=>true,current=clock()){return data.filter(filter).map(a=>({a,d:distance(center,[a.lat,a.lon]),g:group(a,when,current)})).filter(x=>x.g>=0&&x.d<=radius).sort((x,y)=>x.g-y.g||x.d-y.d)}
+const euro=v=>v.toLocaleString('de-AT',Number.isInteger(v)?{maximumFractionDigits:0}:{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const share=(total,n)=>Math.ceil(Math.round(total*100)/n)/100;
+const pick=(c,when)=>{const [day,time='12:00']=when.split('T'),d=new Date(day+'T12:00Z');let min=Number(time.slice(0,2))*60+Number(time.slice(3,5));if(min<300){d.setUTCDate(d.getUTCDate()-1);min+=1440}const dow=d.getUTCDay();return c.rates.filter(r=>(!r.days||r.days.includes(dow))&&(r.from==null||min>=r.from)&&(r.to==null||min<r.to))};
+export function groupCost(a,n,when){n=Number(n);if(!Number.isInteger(n)||n<1)return null;const c=a.cost,head=n===1?'Für 1 Person':'Für '+n+' Personen';
+if(!c)return {head,lines:['Gesamtpreis nicht berechenbar: Preis nicht bestätigt.'],note:''};
+if(c.per==='free')return {head,lines:['0 € gesamt'],note:c.note||''};
+if(c.per==='group'){const r=c.rates.find(x=>x.n===n),ns=c.rates.map(x=>x.n);return {head,lines:[r?'Ein Raum für '+n+': '+euro(r.amount)+' gesamt · '+euro(share(r.amount,n))+' pro Person':'Für '+n+' Personen kein Preis angegeben (ein Raum: '+Math.min(...ns)+'–'+Math.max(...ns)+' Personen).'],note:c.note||''}}
+const rates=pick(c,when);if(!rates.length)return {head,lines:['Für diesen Zeitpunkt kein Preis angegeben.'],note:c.note||''};
+if(c.per==='table-hour')return {head:head+' · ein Tisch, eine Stunde',lines:rates.map(r=>r.label+': '+euro(r.amount)+' gesamt · '+euro(share(r.amount,n))+' pro Person'),note:c.note||''};
+return {head,lines:rates.map(r=>r.label+': '+euro(Math.round(r.amount*n*100)/100)+' gesamt · '+euro(r.amount)+' pro Person'),note:c.note||''}}
+export function openUntil(a,when){const [day,time]=when.split('T');const dow=new Date(day+'T12:00Z').getUTCDay(),min=Number(time.slice(0,2))*60+Number(time.slice(3)),slots=a.slots||[];let end=null;
+for(const [d,s,e] of slots){if(d===dow&&min>=s&&min<e)end=Math.max(end??0,e);else if(d===(dow+6)%7&&min+1440>=s&&min+1440<e)end=Math.max(end??0,e-1440)}
+if(end===null)return null;for(let k=1;k<8&&end%1440===0&&end-min<1440;k++){const next=slots.filter(([d,s])=>d===(dow+k)%7&&s===0).map(x=>x[2]);if(!next.length)break;end=1440*k+Math.max(...next)}
+const left=end-min;return left>=1440?null:{left,at:end%1440}}
+const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const dur=m=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'');
+export function leftLabel(o){if(!o)return '';const until=o.at===0?'Mitternacht':hm(o.at)+' Uhr';return o.left<60?'Knapp: nur noch '+dur(o.left)+' bis '+until+' · ohne Anfahrt':'Noch '+dur(o.left)+' bis '+until+' · ohne Anfahrt'}
+export function perPerson(a,n,when){const c=a.cost;if(!c)return null;if(c.per==='free')return 0;n=Number(n);if(c.per==='group'){if(Number.isInteger(n)&&n>=1){const r=c.rates.find(x=>x.n===n);return r?share(r.amount,n):null}return Math.min(...c.rates.map(r=>share(r.amount,r.n)))}const m=Math.min(...pick(c,when).map(r=>r.amount));if(!Number.isFinite(m))return null;if(c.per==='person')return m;return Number.isInteger(n)&&n>=1?share(m,n):null}
+export function whenLabel(when){const [day,time]=when.split('T'),d=new Date(day+'T12:00Z');return ['So','Mo','Di','Mi','Do','Fr','Sa'][d.getUTCDay()]+' '+day.slice(8)+'.'+day.slice(5,7)+'., '+time.slice(0,5)+' Uhr'}
+export function pollMessage(items,when,n,budget=''){const list=items.slice(0,10),letters=list.map((x,i)=>String.fromCharCode(65+i)),out=['Was machen wir? '+whenLabel(when),''];
+list.forEach(({a,g},i)=>{out.push(letters[i]+') '+a.name+' · '+a.town,'   '+a.hook);const c=groupCost(a,n,when),pp=perPerson(a,n,when),known=c&&!/nicht berechenbar|kein Preis/.test(c.lines[0]);out.push('   '+(known?c.lines[0]+' ('+c.head.replace(/^Für/,'für')+')':a.price));if(budget!==''&&budget!=null&&pp!=null&&pp>budget)out.push('   Über eurem Budget von '+euro(Number(budget))+' pro Person');const o=g===0?openUntil(a,when):null;if(o)out.push('   '+leftLabel(o));if(g===1)out.push('   Zeit oder Zugang vorher prüfen');if(g===2)out.push('   Laut veröffentlichten Zeiten zu diesem Zeitpunkt eher nicht');out.push('   '+a.url,'')});
+out.push('Antwortet mit '+(letters.length>1?letters.slice(0,-1).join(', ')+' oder '+letters.at(-1):letters[0])+'.');return out.join('\n')}
