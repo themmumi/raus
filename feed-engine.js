@@ -8,10 +8,12 @@ function dayName(day){if(fixedDays[day.slice(5)])return fixedDays[day.slice(5)];
 export function holiday(when){const [day,time]=when.split('T');const own=dayName(day);if(own||Number(time.slice(0,2))>=5)return own;const d=new Date(day+'T12:00Z');d.setUTCDate(d.getUTCDate()-1);return dayName(d.toISOString().slice(0,10))}
 const allDay=a=>a.slots.length>0&&a.slots.every(s=>s[1]===0&&s[2]>=1440);
 // Regelmäßige Öffnungszeiten gelten an Feiertagen nicht sicher; Events mit eigenem Termin und rund um die Uhr Offenes ausgenommen.
-export function holidayNote(a,when){const h=holiday(when);return h&&!a.start&&!allDay(a)&&!a.closed?.includes(when.slice(0,10))?h+': Zeiten und Preise können abweichen':''}
+export function holidayNote(a,when){const h=holiday(when);return h&&!a.start&&!allDay(a)&&!a.closed?.includes(when.slice(0,10))&&!a.special?.[when.slice(0,10)]?h+': Zeiten und Preise können abweichen':''}
 export function group(a,when,now=clock()){const [day,time]=when.split('T');const dt=new Date(day+'T12:00Z'),dow=dt.getUTCDay(),min=Number(time.slice(0,2))*60+Number(time.slice(3));dt.setUTCDate(dt.getUTCDate()-1);const prev=dt.toISOString().slice(0,10);
 if(a.end&&(day>a.end||now.slice(0,10)>a.end)||a.start&&day<a.start)return -1;
+const spPrev=a.special?.[prev];if(spPrev&&!a.closed?.includes(prev)&&spPrev.some(([s,e])=>min+1440>=s&&min+1440<e))return 0;
 if(a.closed?.includes(day)||a.pauses?.some(([from,to])=>day>=from&&day<=to))return 2;
+const sp=a.special?.[day];if(sp)return sp.some(([s,e])=>min>=s&&min<e)?0:2;
 if(a.restDays?.includes(dow))return 2;
 if(a.checked&&Date.parse(now.slice(0,10))-Date.parse(a.checked)>90*86400000)return 1;
 if(a.category==='Draußen'&&(min<480||min>=1020))return 2;
@@ -30,10 +32,11 @@ if(c.per==='group'){const r=c.rates.find(x=>x.n===n),ns=c.rates.map(x=>x.n);retu
 const rates=pick(c,when);if(!rates.length)return {head,lines:['Für diesen Zeitpunkt kein Preis angegeben.'],note:c.note||''};
 if(c.per==='table-hour')return {head:head+' · ein Tisch, eine Stunde',lines:rates.map(r=>r.label+': '+euro(r.amount)+' gesamt · '+euro(share(r.amount,n))+' pro Person'),note:c.note||''};
 return {head,lines:rates.map(r=>r.label+': '+euro(Math.round(r.amount*n*100)/100)+' gesamt · '+euro(r.amount)+' pro Person'),note:c.note||''}}
-export function openUntil(a,when){const [day,time]=when.split('T');const dow=new Date(day+'T12:00Z').getUTCDay(),min=Number(time.slice(0,2))*60+Number(time.slice(3)),slots=a.slots||[];let end=null;
+function openUntilRegular(a,when){const [day,time]=when.split('T');const dow=new Date(day+'T12:00Z').getUTCDay(),min=Number(time.slice(0,2))*60+Number(time.slice(3)),slots=a.slots||[];let end=null;
 for(const [d,s,e] of slots){if(d===dow&&min>=s&&min<e)end=Math.max(end??0,e);else if(d===(dow+6)%7&&min+1440>=s&&min+1440<e)end=Math.max(end??0,e-1440)}
 if(end===null)return null;for(let k=1;k<8&&end%1440===0&&end-min<1440;k++){const next=slots.filter(([d,s])=>d===(dow+k)%7&&s===0).map(x=>x[2]);if(!next.length)break;end=1440*k+Math.max(...next)}
 const left=end-min;return left>=1440?null:{left,at:end%1440}}
+export function openUntil(a,when){const [day,time]=when.split('T'),min=Number(time.slice(0,2))*60+Number(time.slice(3));const d=new Date(day+'T12:00Z');d.setUTCDate(d.getUTCDate()-1);const prev=d.toISOString().slice(0,10);const pv=a.special?.[prev]?.find(([s,e])=>min+1440>=s&&min+1440<e);if(pv)return {left:pv[1]-1440-min,at:pv[1]%1440};const sp=a.special?.[day];if(sp){const m=sp.find(([s,e])=>min>=s&&min<e);return m?{left:m[1]-min,at:m[1]%1440}:null}return openUntilRegular(a,when)}
 const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 const dur=m=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'');
 export function leftLabel(o){if(!o)return '';const until=o.at===0?'Mitternacht':hm(o.at)+' Uhr';return o.left<60?'Knapp: nur noch '+dur(o.left)+' bis '+until+' · ohne Anfahrt':'Noch '+dur(o.left)+' bis '+until+' · ohne Anfahrt'}
